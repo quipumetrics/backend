@@ -59,15 +59,19 @@ class PanelController {
                 user, login);
     }
 
+    @GetMapping("/user")
+    User user(HttpServletRequest request) {
+        return new User(auth.isAdmin(auth.require(request)));
+    }
+
     @GetMapping("/services")
     List<Owned> services(HttpServletRequest request) {
         long user = auth.require(request);
         LocalDateTime window = ServiceController.window(jdbc);
-        return jdbc.queryForList("SELECT id, name, visibility FROM services WHERE owner_id = ? "
-                        + "ORDER BY created_at, name", user)
-                .stream().map(row -> owned((Long) row.get("id"), (String) row.get("name"),
-                        (String) row.get("visibility"), window))
-                .toList();
+        return jdbc.query("SELECT id, name, visibility, deletion_requested_at FROM services WHERE owner_id = ? "
+                        + "ORDER BY created_at, name",
+                (row, i) -> owned(row.getLong(1), row.getString(2), row.getString(3),
+                        row.getObject(4, LocalDateTime.class), window), user);
     }
 
     @PostMapping("/services")
@@ -107,16 +111,55 @@ class PanelController {
         }
     }
 
-    @DeleteMapping("/services/{id}")
+    @PostMapping("/services/{id}/deletion-request")
     @ResponseStatus(HttpStatus.NO_CONTENT)
-    void delete(@PathVariable long id, HttpServletRequest request) {
+    void requestDeletion(@PathVariable long id, HttpServletRequest request) {
         long user = auth.require(request);
+        own(id, user);
+        jdbc.update("UPDATE services SET deletion_requested_at = COALESCE(deletion_requested_at, UTC_TIMESTAMP()) "
+                + "WHERE id = ?", id);
+    }
+
+    @DeleteMapping("/services/{id}/deletion-request")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void cancelDeletion(@PathVariable long id, HttpServletRequest request) {
+        long user = auth.require(request);
+        own(id, user);
+        jdbc.update("UPDATE services SET deletion_requested_at = NULL WHERE id = ?", id);
+    }
+
+    @GetMapping("/admin/deletion-requests")
+    List<DeletionRequest> deletionRequests(HttpServletRequest request) {
+        auth.requireAdmin(request);
+        return jdbc.query("SELECT s.id, s.name, u.login, COALESCE(p.hosts, 0), s.deletion_requested_at "
+                        + "FROM services s LEFT JOIN users u ON u.id = s.owner_id "
+                        + "LEFT JOIN rollup_platforms p ON p.service_id = s.id AND p.window_start = ? "
+                        + "AND p.platform = '' WHERE s.deletion_requested_at IS NOT NULL "
+                        + "ORDER BY s.deletion_requested_at, s.created_at, s.name, s.id",
+                (row, i) -> new DeletionRequest(row.getLong(1), row.getString(2), row.getString(3), row.getLong(4),
+                        ServiceController.iso(row.getObject(5, LocalDateTime.class))),
+                ServiceController.window(jdbc));
+    }
+
+    @PostMapping("/admin/deletion-requests/{id}/approve")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void approveDeletion(@PathVariable long id, HttpServletRequest request) {
+        auth.requireAdmin(request);
         transaction.executeWithoutResult(status -> {
-            if (jdbc.update("DELETE FROM services WHERE id = ? AND owner_id = ?", id, user) == 0) throw missing();
+            if (jdbc.update("DELETE FROM services WHERE id = ? AND deletion_requested_at IS NOT NULL", id) == 0)
+                throw missing();
             jdbc.update("DELETE FROM service_charts WHERE service_id = ?", id);
             jdbc.update("DELETE FROM rollup_platforms WHERE service_id = ?", id);
             jdbc.update("DELETE FROM rollup_charts WHERE service_id = ?", id);
         });
+    }
+
+    @DeleteMapping("/admin/deletion-requests/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void rejectDeletion(@PathVariable long id, HttpServletRequest request) {
+        auth.requireAdmin(request);
+        if (jdbc.update("UPDATE services SET deletion_requested_at = NULL "
+                + "WHERE id = ? AND deletion_requested_at IS NOT NULL", id) == 0) throw missing();
     }
 
     @PutMapping("/services/{id}/charts")
@@ -167,7 +210,8 @@ class PanelController {
         }, id);
     }
 
-    private Owned owned(long id, String name, String visibility, LocalDateTime window) {
+    private Owned owned(long id, String name, String visibility, LocalDateTime deletionRequestedAt,
+                        LocalDateTime window) {
         long hosts = 0;
         long players = 0;
         List<String> platforms = new ArrayList<>();
@@ -183,7 +227,8 @@ class PanelController {
         }
         LocalDateTime last = jdbc.queryForObject("SELECT MAX(received_at) FROM submissions WHERE service_id = ?",
                 LocalDateTime.class, id);
-        return new Owned(id, name, visibility, hosts, players, platforms, ServiceController.iso(last));
+        return new Owned(id, name, visibility, hosts, players, platforms, ServiceController.iso(last),
+                ServiceController.iso(deletionRequestedAt));
     }
 
     private void own(long id, long user) {
@@ -239,6 +284,23 @@ class PanelController {
         private final long players;
         private final List<String> platforms;
         private final String lastSubmission;
+        private final String deletionRequestedAt;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class User {
+        private final boolean admin;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class DeletionRequest {
+        private final long id;
+        private final String name;
+        private final String owner;
+        private final long hosts;
+        private final String requestedAt;
     }
 
     @Getter

@@ -28,6 +28,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 import java.util.zip.GZIPOutputStream;
@@ -50,6 +51,7 @@ class ApiIntegrationTest {
     private static final LocalDateTime EARLIER = DONE.minusMinutes(60);
     private static final long OWNER = 1;
     private static final long STRANGER = 2;
+    private static final long ADMIN = 3;
     private static final JsonMapper JSON = JsonMapper.builder().build();
     // Plain HTTP/1.1: the default client attempts an h2c upgrade, which can stall request bodies.
     private static final HttpClient HTTP = HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build();
@@ -134,16 +136,83 @@ class ApiIntegrationTest {
         assertTrue(own.get(1).get("lastSubmission").isNull());
 
         assertEquals(404, panel(STRANGER, "PUT", "/services/" + id, service("Mine", "public")).statusCode());
-        assertEquals(404, panel(STRANGER, "DELETE", "/services/" + id, null).statusCode());
+        assertEquals(404, panel(STRANGER, "POST", "/services/" + id + "/deletion-request", null).statusCode());
+        assertEquals(404, panel(STRANGER, "DELETE", "/services/" + id + "/deletion-request", null).statusCode());
         assertEquals(404, panel(STRANGER, "PUT", "/services/" + id + "/charts", "[]").statusCode());
         assertEquals(404, panel(STRANGER, "GET", "/services/" + id + "/submissions", null).statusCode());
 
-        row(id, WINDOW, "", 1, 3);
-        assertEquals(204, panel(OWNER, "DELETE", "/services/" + id, null).statusCode());
+    }
+
+    @Test
+    void deletesOnlyWhenAnAdministratorApprovesARequest() throws Exception {
+        start(TOKEN);
+        assertEquals(204, panel(OWNER, "PUT", "/user", "{\"login\":\"octo_cat\"}").statusCode());
+        long id = create(OWNER, "Alpha", "public");
+        long other = create(OWNER, "Beta", "public");
+        assertTrue(id >= 10_000_000 && id <= 99_999_999, String.valueOf(id));
+        assertTrue(other >= 10_000_000 && other <= 99_999_999, String.valueOf(other));
+        assertEquals(204, panel(OWNER, "PUT", "/services/" + id + "/charts",
+                "[" + chart("language_used", "simple_pie", true) + "]").statusCode());
+        row(id, WINDOW, "", 6, 3);
+        value(id, WINDOW, "$os", "bukkit", "Linux", 1);
+        assertFalse(json(as(OWNER, "/v1/panel/user")).get("admin").asBoolean());
+        assertTrue(json(as(ADMIN, "/v1/panel/user")).get("admin").asBoolean());
+
+        String request = "/services/" + id + "/deletion-request";
+        String pending = "/admin/deletion-requests/" + id;
+        assertEquals(404, panel(ADMIN, "POST", pending + "/approve", null).statusCode());
+        assertEquals(404, panel(ADMIN, "DELETE", pending, null).statusCode());
+        assertEquals(404, panel(STRANGER, "POST", request, null).statusCode());
+        assertEquals(404, panel(ADMIN, "POST", request, null).statusCode());
+        assertTrue(json(panel(OWNER, "GET", "/services", null)).get(0).get("deletionRequestedAt").isNull());
+
+        assertEquals(204, panel(OWNER, "POST", request, null).statusCode());
+        jdbc.update("UPDATE services SET deletion_requested_at = '2026-03-01 08:00:00' WHERE id = ?", id);
+        assertEquals(204, panel(OWNER, "POST", request, null).statusCode());
+        assertEquals("2026-03-01T08:00:00Z", json(panel(OWNER, "GET", "/services", null)).get(0)
+                .get("deletionRequestedAt").asString());
+        assertEquals(404, panel(STRANGER, "DELETE", request, null).statusCode());
+        assertEquals(202, submit(id).statusCode());
+        assertEquals(200, get("/v1/services/" + id).statusCode());
+
+        assertEquals(204, panel(OWNER, "POST", "/services/" + other + "/deletion-request", null).statusCode());
+        JsonNode requests = json(panel(ADMIN, "GET", "/admin/deletion-requests", null));
+        assertEquals(2, requests.size());
+        assertEquals(id, requests.get(0).get("id").asLong());
+        assertEquals("Alpha", requests.get(0).get("name").asString());
+        assertEquals("octo_cat", requests.get(0).get("owner").asString());
+        assertEquals(6, requests.get(0).get("hosts").asInt());
+        assertEquals("2026-03-01T08:00:00Z", requests.get(0).get("requestedAt").asString());
+        assertEquals(other, requests.get(1).get("id").asLong());
+
+        String[][] adminOnly = {{"GET", "/admin/deletion-requests"}, {"POST", pending + "/approve"},
+                {"DELETE", pending}};
+        for (String[] call : adminOnly) {
+            assertEquals(403, panel(OWNER, call[0], call[1], null).statusCode(), call[0] + call[1]);
+            assertEquals(401, send(request("/v1/panel" + call[1]).method(call[0], HttpRequest.BodyPublishers.noBody()))
+                    .statusCode(), call[0] + call[1]);
+        }
+
+        assertEquals(204, panel(OWNER, "DELETE", request, null).statusCode());
+        assertEquals(404, panel(ADMIN, "POST", pending + "/approve", null).statusCode());
+        assertEquals(204, panel(OWNER, "POST", request, null).statusCode());
+        assertEquals(204, panel(ADMIN, "DELETE", pending, null).statusCode());
+        assertEquals(404, panel(ADMIN, "POST", pending + "/approve", null).statusCode());
+        assertEquals(1, count("services WHERE deletion_requested_at IS NULL AND id = " + id));
+        assertEquals(1, count("service_charts WHERE service_id = " + id));
+        assertEquals(1, count("rollup_platforms WHERE service_id = " + id));
+        assertEquals(1, count("rollup_charts WHERE service_id = " + id));
+
+        assertEquals(204, panel(OWNER, "POST", request, null).statusCode());
+        assertEquals(204, panel(ADMIN, "POST", pending + "/approve", null).statusCode());
         assertEquals(404, get("/v1/services/" + id).statusCode());
+        assertEquals(0, count("services WHERE id = " + id));
         assertEquals(0, count("service_charts WHERE service_id = " + id));
         assertEquals(0, count("rollup_platforms WHERE service_id = " + id));
+        assertEquals(0, count("rollup_charts WHERE service_id = " + id));
+        assertEquals(1, count("submissions WHERE service_id = " + id));
         assertEquals("unknown service", submit(id).body());
+        assertEquals(1, count("services WHERE id = " + other));
     }
 
     @Test
@@ -229,7 +298,7 @@ class ApiIntegrationTest {
         MockHttpServletRequest request = new MockHttpServletRequest();
         request.addHeader("Authorization", "Bearer ");
         request.addHeader("X-Quipu-User", "1");
-        assertThrows(ResponseStatusException.class, () -> new PanelAuth("").require(request));
+        assertThrows(ResponseStatusException.class, () -> new PanelAuth("", Set.of()).require(request));
         assertEquals(200, get("/v1/services").statusCode());
     }
 
@@ -313,6 +382,7 @@ class ApiIntegrationTest {
                 Clock.class, () -> Clock.fixed(NOW.toInstant(ZoneOffset.UTC), ZoneOffset.UTC),
                 definition -> definition.setPrimary(true)));
         context = application.run("--server.port=0", "--quipu.panel-token=" + token,
+                "--quipu.admins= " + ADMIN + ", 4",
                 "--spring.datasource.url=" + dataSource.getUrl(),
                 "--spring.datasource.username=" + dataSource.getUsername(),
                 "--spring.datasource.password=" + dataSource.getPassword());

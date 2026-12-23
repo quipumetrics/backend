@@ -8,6 +8,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Set;
 
 /** The web server authenticates with a shared token and names the user it acts for. */
 @Component
@@ -15,8 +16,10 @@ class PanelAuth {
 
     private final byte[] expected;
     private final boolean enabled;
+    private final Set<Long> admins;
 
-    PanelAuth(@Value("${quipu.panel-token:}") String token) {
+    PanelAuth(@Value("${quipu.panel-token:}") String token, @Value("${quipu.admins:}") Set<Long> admins) {
+        this.admins = admins;
         expected = ("Bearer " + token).getBytes(StandardCharsets.UTF_8);
         enabled = !token.isBlank();
     }
@@ -38,5 +41,14 @@ class PanelAuth {
             }
         }
         throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "invalid panel credentials");
+    }
+
+    boolean isAdmin(long user) {
+        return admins.contains(user);
+    }
+
+    void requireAdmin(HttpServletRequest request) {
+        if (!isAdmin(require(request)))
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "administrators only");
     }
 }

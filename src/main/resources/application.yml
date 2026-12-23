@@ -28,3 +28,5 @@ spring:
 quipu:
   # Shared with the web server. Blank disables the panel API.
   panel-token: ${QUIPU_PANEL_TOKEN:}
+  # GitHub user ids of the administrators, comma separated. Blank means none.
+  admins: ${QUIPU_ADMINS:}

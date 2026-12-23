@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS services (
     name       VARCHAR(32) CHARACTER SET utf8mb4 NOT NULL,
     visibility ENUM('private', 'unlisted', 'public') NOT NULL,
     created_at DATETIME    NOT NULL DEFAULT UTC_TIMESTAMP(),
+    -- Set while the owner waits for an administrator to delete the service.
+    deletion_requested_at DATETIME NULL,
     UNIQUE (owner_id, name)
 );
 
