@@ -9,6 +9,11 @@ server:
       internal-proxies: 10\.99\.0\.1
 
 spring:
+  task:
+    scheduling:
+      pool:
+        # A long rollup catch up must not delay the rate limiter reset.
+        size: 3
   datasource:
     url: ${QUIPU_DB_URL:jdbc:mariadb://127.0.0.1:3306/quipu}
     username: ${QUIPU_DB_USER:quipu}
