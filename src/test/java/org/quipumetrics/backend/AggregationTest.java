@@ -4,6 +4,7 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
 
@@ -16,7 +17,9 @@ class AggregationTest {
     private static final String HOST = "11111111-1111-4111-8111-111111111111";
     private static final String OTHER_HOST = "22222222-2222-4222-8222-222222222222";
 
-    private final Aggregation aggregation = new Aggregation();
+    private final Aggregation aggregation = new Aggregation(Map.of("text", "simple_pie", "line", "single_line",
+            "flat", "advanced_pie", "nested", "drilldown_pie", "bars", "advanced_bar", "huge", "single_line",
+            "many", "simple_bar", "long", "simple_pie", "c", "simple_pie"));
 
     static String payload(int players, String version, String java, String charts) {
         return """
@@ -49,6 +52,26 @@ class AggregationTest {
         assertEquals(4, value("$os", "Linux", "6.1"));
         assertEquals(4, value("$os_arch", "amd64", ""));
         assertEquals(4, value("$core_count", "8", ""));
+        assertEquals(3, value("$minecraft", "Unknown", ""));
+    }
+
+    @Test
+    void skipsUnregisteredAndMismatchedChartsAlone() {
+        add("bukkit", HOST, payload(2, "x", null, """
+                {"chartId":"nope","data":{"value":1}},
+                {"chartId":"line","data":{"value":"a"}},
+                {"chartId":"text","data":{"value":1}},
+                {"chartId":"flat","data":{"values":{"a":1,"b":"no"}}},
+                {"chartId":"nested","data":{"values":{"a":1}}},
+                {"chartId":"bars","data":{"values":{"a":{"b":1}}}},
+                {"chartId":"many","data":{"value":1}},
+                {"chartId":"huge","data":{"value":7}}"""));
+
+        for (String chart : new String[]{"nope", "line", "text", "flat", "nested", "bars", "many"})
+            assertEquals(List.of(), cells(chart));
+        assertEquals(7, value("huge", "", ""));
+        assertTotals("", 1, 1, 2);
+        assertTotals("$server", 1, 1, 2);
     }
 
     @Test
@@ -88,7 +111,7 @@ class AggregationTest {
 
     @Test
     void leavesNoTraceOfAMalformedRow() {
-        String broken = payload(3, "x", null, "{\"chartId\":\"c\",\"data\":{\"values\":{\"a\":\"no\"}}}");
+        String broken = payload(3, "x", null, "{\"chartId\":\"c\"}");
         assertThrows(RuntimeException.class, () -> add("bukkit", HOST, broken));
         assertThrows(RuntimeException.class, () -> add("bukkit", HOST, "{}"));
         assertEquals(0, aggregation.getPlatforms().size());
@@ -120,6 +143,6 @@ class AggregationTest {
 
     private long value(String chart, String label, String sublabel) {
         return cells(chart).stream().filter(c -> c.getLabel().equals(label) && c.getSublabel().equals(sublabel))
-                .findFirst().orElseThrow().getValue();
+                .mapToLong(Aggregation.Cell::getValue).sum();
     }
 }

@@ -16,7 +16,6 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
-import java.util.Set;
 import java.util.zip.GZIPInputStream;
 
 @RestController
@@ -24,8 +23,6 @@ import java.util.zip.GZIPInputStream;
 class SubmissionController {
 
     private static final int MAX_BYTES = 64 * 1024;
-    private static final Set<String> PLATFORMS = Set.of("bukkit", "sponge", "minestom", "nukkit",
-            "bungeecord", "velocity", "fabric", "forge", "neoforge", "other");
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final Schema SCHEMA = SchemaRegistry
             .withDefaultDialect(SpecificationVersion.DRAFT_2020_12)
@@ -38,7 +35,7 @@ class SubmissionController {
     ResponseEntity<String> submit(@PathVariable String platform, HttpServletRequest request) {
         if (!limiter.allow("address:" + request.getRemoteAddr(), RateLimiter.PER_ADDRESS))
             return reply(HttpStatus.TOO_MANY_REQUESTS, "rate limited");
-        if (!PLATFORMS.contains(platform)) return reply(HttpStatus.BAD_REQUEST, "unknown platform");
+        if (!Platforms.isKey(platform)) return reply(HttpStatus.BAD_REQUEST, "unknown platform");
         if (!"gzip".equalsIgnoreCase(request.getHeader("Content-Encoding")))
             return reply(HttpStatus.BAD_REQUEST, "body must be gzip");
 
@@ -58,9 +55,12 @@ class SubmissionController {
         if (!limiter.allow("server:" + serverUuid.toLowerCase(), RateLimiter.PER_SERVER))
             return reply(HttpStatus.TOO_MANY_REQUESTS, "rate limited");
 
-        jdbc.update("INSERT INTO submissions (platform, service_id, server_uuid, country, payload) VALUES (?, ?, ?, ?, ?)",
-                platform, payload.get("service").get("id").asLong(), serverUuid,
-                country(request.getHeader("CF-IPCountry")), payload.toString());
+        // The id is bound as a decimal: the schema has no upper bound and an oversized one must not fail.
+        int stored = jdbc.update("INSERT INTO submissions (platform, service_id, server_uuid, country, payload) "
+                        + "SELECT ?, id, ?, ?, ? FROM services WHERE id = ?",
+                platform, serverUuid, country(request.getHeader("CF-IPCountry")), payload.toString(),
+                payload.get("service").get("id").decimalValue());
+        if (stored == 0) return reply(HttpStatus.BAD_REQUEST, "unknown service");
         return reply(HttpStatus.ACCEPTED, "accepted");
     }
 

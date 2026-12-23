@@ -1,5 +1,6 @@
 package org.quipumetrics.backend;
 
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
@@ -16,11 +17,17 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 class SubmissionControllerTest {
 
     private final JdbcTemplate jdbc = mock(JdbcTemplate.class);
     private final SubmissionController controller = new SubmissionController(new RateLimiter(), jdbc);
+
+    @BeforeEach
+    void storesOneRow() {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(1);
+    }
 
     @ParameterizedTest
     @CsvSource({"bukkit,bukkit-minimal", "bukkit,bukkit-all-chart-types", "velocity,velocity-proxy",
@@ -42,6 +49,12 @@ class SubmissionControllerTest {
                 .replaceFirst("(\"serverUUID\"\\s*:\\s*\")[^\"]+", "$1nope").getBytes())));
         assertEquals(413, post("bukkit", gzip(new byte[10_000_000])));
         verify(jdbc, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void rejectsAnUnknownService() throws IOException {
+        when(jdbc.update(anyString(), any(Object[].class))).thenReturn(0);
+        assertEquals(400, post("bukkit", gzip(example("bukkit-minimal"))));
     }
 
     @Test

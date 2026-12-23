@@ -14,7 +14,9 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
 /** Turns closed 30 minute UTC windows into rollup rows, oldest first. */
@@ -23,9 +25,9 @@ import java.util.concurrent.TimeUnit;
 @RequiredArgsConstructor
 class Rollup {
 
+    static final int WINDOW_MINUTES = 30;
     // Lets inserts stamped just before the window end commit.
     private static final Duration GRACE = Duration.ofMinutes(2);
-    private static final int WINDOW_MINUTES = 30;
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
     private final JdbcTemplate jdbc;
@@ -65,7 +67,15 @@ class Rollup {
     }
 
     private void roll(long service, LocalDateTime start, LocalDateTime end) {
-        Aggregation aggregation = new Aggregation();
+        // The lock makes a concurrent delete wait, so it also removes the rows written here.
+        if (jdbc.queryForList("SELECT id FROM services WHERE id = ? LOCK IN SHARE MODE", Long.class, service)
+                .isEmpty()) return;
+        Map<String, String> types = new HashMap<>();
+        jdbc.query("SELECT chart_id, type FROM service_charts WHERE service_id = ?", row -> {
+            types.put(row.getString(1), row.getString(2));
+        }, service);
+
+        Aggregation aggregation = new Aggregation(types);
         jdbc.query(connection -> {
             PreparedStatement statement = connection.prepareStatement("SELECT id, platform, server_uuid, country, "
                     + "payload FROM submissions WHERE service_id = ? AND received_at >= ? AND received_at < ?");
@@ -92,9 +102,10 @@ class Rollup {
                 .map(e -> new Object[]{service, start, e.getKey(), e.getValue().getHosts(),
                         e.getValue().getSubmissions(), e.getValue().getPlayers()})
                 .toList());
-        jdbc.batchUpdate("INSERT INTO rollup_charts (service_id, window_start, chart_id, label, sublabel, value) "
-                + "VALUES (?, ?, ?, ?, ?, ?)", aggregation.cells().stream()
-                .map(c -> new Object[]{service, start, c.getChart(), c.getLabel(), c.getSublabel(), c.getValue()})
+        jdbc.batchUpdate("INSERT INTO rollup_charts (service_id, window_start, chart_id, platform, label, sublabel, "
+                + "value) VALUES (?, ?, ?, ?, ?, ?, ?)", aggregation.cells().stream()
+                .map(c -> new Object[]{service, start, c.getChart(), c.getPlatform(), c.getLabel(), c.getSublabel(),
+                        c.getValue()})
                 .toList());
     }
 

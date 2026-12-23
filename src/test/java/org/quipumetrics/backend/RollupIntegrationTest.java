@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 @EnabledIfEnvironmentVariable(named = "QUIPU_TEST_DB_URL", matches = ".+")
 class RollupIntegrationTest {
 
-    private static final String[] TABLES = {"submissions", "rollup_platforms", "rollup_charts", "rollup_state"};
+    private static final String[] TABLES = {"users", "services", "service_charts", "submissions", "rollup_platforms",
+            "rollup_charts", "rollup_state"};
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 3, 20, 12, 10);
     private static final LocalDate TODAY = NOW.toLocalDate();
     private static final LocalDateTime WINDOW = TODAY.atTime(11, 0);
@@ -49,6 +50,15 @@ class RollupIntegrationTest {
                 + String.join("','", TABLES) + "')"), "the test database already has Quipu tables");
         created = true;
         schema();
+        jdbc.update("INSERT INTO services (id, owner_id, name, visibility) "
+                + "VALUES (1, 1, 'one', 'public'), (4210, 1, 'two', 'private')");
+        register(4210, "configured_worlds", "single_line");
+        register(4210, "language_used", "simple_pie");
+        register(4210, "enabled_modules", "advanced_pie");
+        register(4210, "storage_backend", "drilldown_pie");
+        register(4210, "players_per_hour", "advanced_bar");
+        register(1, "many", "advanced_pie");
+        register(1, "same", "advanced_pie");
     }
 
     @AfterEach
@@ -76,7 +86,10 @@ class RollupIntegrationTest {
         assertEquals(platforms, count("rollup_platforms"));
         assertEquals(charts, count("rollup_charts"));
         assertEquals(TODAY.atTime(12, 0), Rollup.doneUntil(jdbc));
-        assertEquals(List.of("=2/4/548", "bukkit=2/3/411", "velocity=1/1/137"), jdbc.queryForList(
+        assertEquals(0, count("rollup_platforms WHERE service_id = 7"));
+        assertEquals(0, count("rollup_charts WHERE chart_id IN ('permission_plugin', 'active_sessions')"));
+        assertEquals(List.of("=2/4/548", "$proxy=1/1/137", "$server=2/3/411", "bukkit=2/3/411", "velocity=1/1/137"),
+                jdbc.queryForList(
                 "SELECT CONCAT(platform, '=', hosts, '/', submissions, '/', players) FROM rollup_platforms "
                         + "WHERE service_id = 4210 ORDER BY platform", String.class));
         assertEquals(2, value("$platform", "server", "bukkit"));
@@ -96,7 +109,7 @@ class RollupIntegrationTest {
         rollup(TODAY.atTime(12, 1)).run();
         assertEquals(0, count("rollup_platforms"));
         rollup(TODAY.atTime(12, 2)).run();
-        assertEquals(2, count("rollup_platforms"));
+        assertEquals(3, count("rollup_platforms"));
     }
 
     @Test
@@ -111,7 +124,7 @@ class RollupIntegrationTest {
 
         schema();
         rollup(NOW).run();
-        assertEquals(2, count("rollup_platforms"));
+        assertEquals(3, count("rollup_platforms"));
     }
 
     @Test
@@ -177,6 +190,11 @@ class RollupIntegrationTest {
         new ResourceDatabasePopulator(new ClassPathResource("schema.sql")).execute(dataSource);
     }
 
+    private void register(long service, String chart, String type) {
+        jdbc.update("INSERT INTO service_charts (service_id, chart_id, position, title, type, visible) "
+                + "VALUES (?, ?, 0, ?, ?, FALSE)", service, chart, chart, type);
+    }
+
     private Partitions partitions(LocalDateTime now) {
         return new Partitions(jdbc, Clock.fixed(now.toInstant(ZoneOffset.UTC), ZoneOffset.UTC));
     }
@@ -196,7 +214,7 @@ class RollupIntegrationTest {
     }
 
     private long value(String chart, String label, String sublabel) {
-        return jdbc.queryForObject("SELECT value FROM rollup_charts WHERE service_id = 4210 AND chart_id = ? "
+        return jdbc.queryForObject("SELECT SUM(value) FROM rollup_charts WHERE service_id = 4210 AND chart_id = ? "
                 + "AND label = ? AND sublabel = ?", Long.class, chart, label, sublabel);
     }
 

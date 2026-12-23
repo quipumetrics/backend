@@ -1,3 +1,29 @@
+-- id is the GitHub user id.
+CREATE TABLE IF NOT EXISTS users (
+    id    BIGINT      NOT NULL PRIMARY KEY,
+    login VARCHAR(39) NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS services (
+    id         BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    owner_id   BIGINT      NOT NULL,
+    name       VARCHAR(32) CHARACTER SET utf8mb4 NOT NULL,
+    visibility ENUM('private', 'unlisted', 'public') NOT NULL,
+    created_at DATETIME    NOT NULL DEFAULT UTC_TIMESTAMP(),
+    UNIQUE (owner_id, name)
+);
+
+-- The custom charts a service has registered.
+CREATE TABLE IF NOT EXISTS service_charts (
+    service_id BIGINT      NOT NULL,
+    chart_id   VARCHAR(64) NOT NULL,
+    position   INT         NOT NULL,
+    title      VARCHAR(48) CHARACTER SET utf8mb4 NOT NULL,
+    type       VARCHAR(16) NOT NULL,
+    visible    BOOLEAN     NOT NULL,
+    PRIMARY KEY (service_id, chart_id)
+);
+
 -- Raw submissions. No source address column: the protocol forbids storing it.
 -- One partition per UTC day, split out of pmax by the Partitions job.
 CREATE TABLE IF NOT EXISTS submissions (
@@ -16,7 +42,8 @@ PARTITION BY RANGE COLUMNS (received_at) (
     PARTITION pmax VALUES LESS THAN (MAXVALUE)
 );
 
--- platform = '' is all platforms together.
+-- platform = '' is all platforms together. '$server', '$proxy', '$mod' and '$other' are
+-- the families, each with the distinct hosts of its platforms.
 CREATE TABLE IF NOT EXISTS rollup_platforms (
     service_id   BIGINT      NOT NULL,
     window_start DATETIME    NOT NULL,
@@ -28,14 +55,16 @@ CREATE TABLE IF NOT EXISTS rollup_platforms (
 );
 
 -- Built in charts have a '$' prefix, which no custom chart id can contain.
+-- Values are additive over platforms, so totals are summed when read.
 CREATE TABLE IF NOT EXISTS rollup_charts (
     service_id   BIGINT       NOT NULL,
     window_start DATETIME     NOT NULL,
     chart_id     VARCHAR(64)  NOT NULL,
+    platform     VARCHAR(32)  NOT NULL,
     label        VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
     sublabel     VARCHAR(128) CHARACTER SET utf8mb4 COLLATE utf8mb4_nopad_bin NOT NULL,
     value        BIGINT       NOT NULL,
-    PRIMARY KEY (service_id, window_start, chart_id, label, sublabel)
+    PRIMARY KEY (service_id, chart_id, window_start, platform, label, sublabel)
 );
 
 -- Every submission received before done_until is rolled up.
