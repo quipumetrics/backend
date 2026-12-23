@@ -148,8 +148,10 @@ class PanelController {
             String platform = row.getString(2);
             JsonNode payload = JSON.readTree(row.getString(4));
             String version = payload.required("platformVersion").asString();
+            String software = ImplementationParser.parse(platform, version,
+                    payload.path("platformName").asString(null));
             return new Submission(ServiceController.iso(row.getObject(1, LocalDateTime.class)), platform,
-                    ImplementationParser.parse(platform, version), ImplementationParser.minecraft(platform, version),
+                    software, ImplementationParser.minecraft(platform, version),
                     payload.required("service").required("version").asString(), row.getString(3),
                     payload.required("playerAmount").asLong());
         }, id);

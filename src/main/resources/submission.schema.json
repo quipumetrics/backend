@@ -33,6 +33,12 @@
       "description": "1 online mode, 0 offline mode, -1 unknown.",
       "enum": [-1, 0, 1]
     },
+    "platformName": {
+      "type": "string",
+      "description": "Name the platform reports for itself, unmodified. Omitted when it has no such API.",
+      "minLength": 1,
+      "maxLength": 64
+    },
     "platformVersion": {
       "type": "string",
       "description": "Raw version string as reported by the platform. Never pre-parsed.",

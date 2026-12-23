@@ -36,6 +36,21 @@ class ImplementationParserTest {
 
     @ParameterizedTest
     @CsvSource(delimiter = '|', nullValues = "null", textBlock = """
+            bukkit     | 1.21.4-138-abc (MC: 1.21.4)              | Purpur       | Purpur
+            bukkit     | 1.21.4-138-abc (MC: 1.21.4)              | pUrPuR       | Purpur
+            bukkit     | git-Spigot-2e02a55-0a7b6b5 (MC: 1.20.4)  | CraftBukkit  | Spigot
+            bukkit     | 1.21.4-138-abc (MC: 1.21.4)              | MyFork       | Paper
+            bukkit     | 1.21.4-138-abc (MC: 1.21.4)              | Purpur fork  | Paper
+            bukkit     | git-Purpur-2402 (MC: 1.21.4)             | null         | Purpur
+            velocity   | 3.4.0-SNAPSHOT (git-a1b2c3d4-b512)       | Velocity-CTD | Velocity-CTD
+            velocity   | Velocity-CTD 3.4.0                       | null         | Velocity-CTD
+            """)
+    void prefersTheReportedName(String platform, String version, String name, String expected) {
+        assertEquals(expected, ImplementationParser.parse(platform, version, name));
+    }
+
+    @ParameterizedTest
+    @CsvSource(delimiter = '|', nullValues = "null", textBlock = """
             bukkit     | git-Paper-196 (MC: 1.21.1)      | 1.21.1
             sponge     | 1.21.4-12.0.2 (MC: 1.21.4)      | 1.21.4
             nukkit     | 1.0 (MC: 1.20)                  | 1.20

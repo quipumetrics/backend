@@ -54,7 +54,8 @@ class Aggregation {
         JsonNode service = payload.required("service");
         String family = Platforms.family(platform);
         String version = payload.required("platformVersion").asString();
-        String software = ImplementationParser.parse(platform, version);
+        String software = ImplementationParser.parse(platform, version,
+                payload.path("platformName").asString(null));
 
         List<Cell> cells = new ArrayList<>();
         cells.add(new Cell(platform, "$platform_players", family, platform, players));
