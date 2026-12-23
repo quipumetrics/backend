@@ -9,6 +9,9 @@ server:
       internal-proxies: 10\.99\.0\.1
 
 spring:
+  mvc:
+    problemdetails:
+      enabled: true
   task:
     scheduling:
       pool:
@@ -21,3 +24,7 @@ spring:
   sql:
     init:
       mode: always
+
+quipu:
+  # Shared with the web server. Blank disables the panel API.
+  panel-token: ${QUIPU_PANEL_TOKEN:}
