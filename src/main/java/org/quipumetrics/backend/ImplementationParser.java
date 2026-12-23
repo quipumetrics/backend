@@ -5,6 +5,7 @@ import lombok.experimental.UtilityClass;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,6 +35,10 @@ class ImplementationParser {
             "\\d+(\\.\\d+){1,2}-(\\d+|DEV)-[\\w@/]+ \\(MC: [^)]*\\)");
     private static final Pattern BARE_VERSION = Pattern.compile(
             "v?\\d+(\\.\\d+)++([-+](SNAPSHOT|R0\\.1|alpha|beta|rc\\d*+|pre\\d*+))*+( \\(git-[^)]*\\))?");
+    private static final Pattern MC = Pattern.compile("\\(MC: ([^)]+)\\)");
+    private static final Pattern DOTTED = Pattern.compile("\\d+(\\.\\d+)++");
+    // Platforms whose bare version string is the Minecraft version.
+    private static final Set<String> BARE_IS_MINECRAFT = Set.of("bukkit", "fabric", "forge", "neoforge", "minestom");
 
     String parse(String platform, String version) {
         if (version == null) return UNKNOWN;
@@ -42,5 +47,17 @@ class ImplementationParser {
         if ("bukkit".equals(platform) && PAPER_BUILD.matcher(version).matches()) return "Paper";
         if (BARE_VERSION.matcher(version).matches()) return KEY_NAMES.getOrDefault(platform, UNKNOWN);
         return UNKNOWN;
+    }
+
+    /** The Minecraft version, or null for platforms whose version is not one: proxies and other. */
+    String minecraft(String platform, String version) {
+        String family = Platforms.family(platform);
+        if (family.equals("proxy") || family.equals("other")) return null;
+        if (version == null) return UNKNOWN;
+        Matcher mc = MC.matcher(version);
+        if (mc.find()) return mc.group(1).strip();
+        if (!BARE_IS_MINECRAFT.contains(platform) || !BARE_VERSION.matcher(version).matches()) return UNKNOWN;
+        Matcher dotted = DOTTED.matcher(version);
+        return dotted.find() ? dotted.group() : UNKNOWN;
     }
 }
