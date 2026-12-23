@@ -103,3 +103,8 @@ docker run -d --rm --name quipu-test-db --tmpfs /var/lib/mysql \
 
 `src/main/resources/submission.schema.json` is a copy of the schema in the
 protocol repository. Update both together.
+
+## License
+
+Released under the [GNU AGPL v3](LICENSE). If you run a modified version as a
+network service, you must offer its source code to its users.
