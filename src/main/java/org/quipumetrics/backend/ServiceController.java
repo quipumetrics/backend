@@ -61,7 +61,8 @@ class ServiceController {
         List<Item> services = jdbc.query("SELECT s.id, s.name, u.login, COALESCE(p.hosts, 0) AS now_hosts, "
                         + "COALESCE(p.players, 0) FROM services s LEFT JOIN users u ON u.id = s.owner_id "
                         + "LEFT JOIN rollup_platforms p ON p.service_id = s.id AND p.window_start = ? "
-                        + "AND p.platform = ''" + where + " ORDER BY now_hosts DESC, s.id LIMIT ? OFFSET ?",
+                        + "AND p.platform = ''" + where + " ORDER BY now_hosts DESC, s.created_at, s.name, s.id "
+                        + "LIMIT ? OFFSET ?",
                 (row, i) -> new Item(row.getLong(1), row.getString(2), row.getString(3), row.getLong(4),
                         row.getLong(5)),
                 window(jdbc), like, PAGE_SIZE, (long) page * PAGE_SIZE);

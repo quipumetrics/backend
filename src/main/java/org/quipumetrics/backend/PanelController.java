@@ -21,6 +21,7 @@ import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.security.SecureRandom;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashSet;
@@ -36,6 +37,8 @@ import java.util.regex.Pattern;
 class PanelController {
 
     private static final int MAX_SERVICES = 100;
+    private static final int MIN_ID = 10_000_000;
+    private static final int MAX_ID = 99_999_999;
     private static final int MAX_CHARTS = 64;
     private static final Pattern LOGIN = Pattern.compile("[A-Za-z0-9_-]{1,39}");
     private static final Set<String> VISIBILITIES = Set.of("private", "unlisted", "public");
@@ -44,6 +47,7 @@ class PanelController {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate transaction;
     private final PanelAuth auth;
+    private final SecureRandom random = new SecureRandom();
 
     @PutMapping("/user")
     @ResponseStatus(HttpStatus.NO_CONTENT)
@@ -59,7 +63,8 @@ class PanelController {
     List<Owned> services(HttpServletRequest request) {
         long user = auth.require(request);
         LocalDateTime window = ServiceController.window(jdbc);
-        return jdbc.queryForList("SELECT id, name, visibility FROM services WHERE owner_id = ? ORDER BY id", user)
+        return jdbc.queryForList("SELECT id, name, visibility FROM services WHERE owner_id = ? "
+                        + "ORDER BY created_at, name", user)
                 .stream().map(row -> owned((Long) row.get("id"), (String) row.get("name"),
                         (String) row.get("visibility"), window))
                 .toList();
@@ -74,12 +79,17 @@ class PanelController {
         // frugale: concurrent creations can overshoot the cap slightly; lock per owner if that matters.
         if (jdbc.queryForObject("SELECT COUNT(*) FROM services WHERE owner_id = ?", Integer.class, user)
                 >= MAX_SERVICES) throw conflict("at most " + MAX_SERVICES + " services per owner");
-        try {
-            return new Created(jdbc.queryForObject(
-                    "INSERT INTO services (owner_id, name, visibility) VALUES (?, ?, ?) RETURNING id",
-                    Long.class, user, name, visibility));
-        } catch (DuplicateKeyException e) {
-            throw conflict("you already have a service with this name");
+        while (true) {
+            long id = random.nextInt(MIN_ID, MAX_ID + 1);
+            try {
+                jdbc.update("INSERT INTO services (id, owner_id, name, visibility) VALUES (?, ?, ?, ?)",
+                        id, user, name, visibility);
+                return new Created(id);
+            } catch (DuplicateKeyException e) {
+                // Either unique key may have failed: a taken name is a conflict, a taken id is drawn again.
+                if (!jdbc.queryForList("SELECT id FROM services WHERE owner_id = ? AND name = ?", Long.class,
+                        user, name).isEmpty()) throw conflict("you already have a service with this name");
+            }
         }
     }
 

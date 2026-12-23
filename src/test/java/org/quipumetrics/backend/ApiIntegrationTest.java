@@ -10,6 +10,7 @@ import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.mock.web.MockHttpServletRequest;
+import org.springframework.test.util.ReflectionTestUtils;
 import org.springframework.web.server.ResponseStatusException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -20,10 +21,12 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -141,7 +144,22 @@ class ApiIntegrationTest {
         assertEquals(0, count("service_charts WHERE service_id = " + id));
         assertEquals(0, count("rollup_platforms WHERE service_id = " + id));
         assertEquals("unknown service", submit(id).body());
-        assertTrue(create(OWNER, "Delta", "public") > beta);
+    }
+
+    @Test
+    void drawsAnotherIdOnACollisionButNotOnATakenName() throws Exception {
+        start(TOKEN);
+        Iterator<Integer> draws = List.of(11_111_111, 11_111_111, 22_222_222, 33_333_333).iterator();
+        ReflectionTestUtils.setField(context.getBean(PanelController.class), "random", new SecureRandom() {
+            @Override
+            public int nextInt(int origin, int bound) {
+                return draws.next();
+            }
+        });
+        assertEquals(11_111_111, create(OWNER, "Alpha", "public"));
+        assertEquals(22_222_222, create(OWNER, "Beta", "public"));
+        assertEquals(409, panel(OWNER, "POST", "/services", service("Alpha", "public")).statusCode());
+        assertFalse(draws.hasNext());
     }
 
     @Test
@@ -274,7 +292,7 @@ class ApiIntegrationTest {
     @Test
     void searchesAndOrdersPublicServices() throws Exception {
         start(TOKEN);
-        long first = create(OWNER, "100% pure", "public");
+        create(OWNER, "100% pure", "public");
         long second = create(OWNER, "100x pure", "public");
         create(OWNER, "snake_case", "public");
         create(OWNER, "snakeXcase", "public");
@@ -284,7 +302,6 @@ class ApiIntegrationTest {
         assertEquals(List.of("snake_case"), names("?q=e_c"));
         assertEquals(List.of(), names("?q=%5C"));
         assertEquals(List.of("100x pure", "100% pure"), names("?q=pure"));
-        assertTrue(first < second);
         assertEquals(List.of(), names("?page=1"));
         assertEquals(400, get("/v1/services?page=-1").statusCode());
         assertEquals(400, get("/v1/services?page=x").statusCode());

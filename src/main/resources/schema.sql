@@ -5,7 +5,8 @@ CREATE TABLE IF NOT EXISTS users (
 );
 
 CREATE TABLE IF NOT EXISTS services (
-    id         BIGINT      NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    -- A random 8 digit number drawn by the application.
+    id         BIGINT      NOT NULL PRIMARY KEY,
     owner_id   BIGINT      NOT NULL,
     name       VARCHAR(32) CHARACTER SET utf8mb4 NOT NULL,
     visibility ENUM('private', 'unlisted', 'public') NOT NULL,
