@@ -1,0 +1,18 @@
+server:
+  address: ${QUIPU_BIND:127.0.0.1}
+  port: 9090
+  # Only Caddy may state the client address. Without the restriction anyone could
+  # forge X-Forwarded-For and bypass the per address rate limit.
+  forward-headers-strategy: native
+  tomcat:
+    remoteip:
+      internal-proxies: 10\.99\.0\.1
+
+spring:
+  datasource:
+    url: ${QUIPU_DB_URL:jdbc:mariadb://127.0.0.1:3306/quipu}
+    username: ${QUIPU_DB_USER:quipu}
+    password: ${QUIPU_DB_PASSWORD:}
+  sql:
+    init:
+      mode: always
