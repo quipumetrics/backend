@@ -84,7 +84,9 @@ class ServiceController {
         return reply(user, new Detail(id, service.getName(), service.getOwner(), service.getVisibility(),
                 iso(service.getCreatedAt()), iso(window),
                 rows.stream().filter(r -> Platforms.isKey(r.getPlatform())).toList(), total.getHosts(),
-                total.getPlayers(), peak(id, "hosts"), peak(id, "players"), charts(id, service.isOwned())));
+                total.getPlayers(), peak(id, "hosts"), peak(id, "players"), charts(id, service.isOwned()),
+                jdbc.queryForList("SELECT bstats_id FROM bstats_links WHERE service_id = ? "
+                        + "AND approved_at IS NOT NULL ORDER BY bstats_id", Integer.class, id)));
     }
 
     @GetMapping("/v1/services/{id}/history")
@@ -294,6 +296,7 @@ class ServiceController {
         private final Peak recordHosts;
         private final Peak recordPlayers;
         private final List<Chart> charts;
+        private final List<Integer> bstats;
     }
 
     @Getter

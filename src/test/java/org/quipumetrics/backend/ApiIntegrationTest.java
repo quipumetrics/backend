@@ -42,7 +42,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ApiIntegrationTest {
 
     private static final String[] TABLES = {"users", "services", "service_charts", "submissions", "rollup_platforms",
-            "rollup_charts", "rollup_state"};
+            "rollup_charts", "rollup_state", "bstats_links"};
     private static final String TOKEN = "test-panel-token";
     // The app runs on this fixed clock, so rollup_state settles at 12:00 and the current window is 11:30.
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 3, 20, 12, 10);
@@ -213,6 +213,82 @@ class ApiIntegrationTest {
         assertEquals(1, count("submissions WHERE service_id = " + id));
         assertEquals("unknown service", submit(id).body());
         assertEquals(1, count("services WHERE id = " + other));
+    }
+
+    @Test
+    void linksBstatsIdsOnlyWhenAnAdministratorApprovesThem() throws Exception {
+        start(TOKEN);
+        assertEquals(204, panel(OWNER, "PUT", "/user", "{\"login\":\"octo_cat\"}").statusCode());
+        long id = create(OWNER, "Alpha", "public");
+        long other = create(STRANGER, "Beta", "public");
+        String links = "/services/" + id + "/bstats/";
+        String otherLinks = "/services/" + other + "/bstats/";
+        String pending = "/admin/bstats-links/" + id + "/";
+        String otherPending = "/admin/bstats-links/" + other + "/";
+        assertEquals(JSON.readTree("[]"), json(panel(OWNER, "GET", "/services", null)).get(0).get("bstats"));
+        assertEquals(JSON.readTree("[]"), json(get("/v1/services/" + id)).get("bstats"));
+
+        assertEquals(404, panel(STRANGER, "PUT", links + 33120, null).statusCode());
+        assertEquals(404, panel(STRANGER, "DELETE", links + 33120, null).statusCode());
+        assertEquals(400, panel(OWNER, "PUT", links + 0, null).statusCode());
+        assertEquals(204, panel(OWNER, "PUT", links + 33453, null).statusCode());
+        assertEquals(204, panel(OWNER, "PUT", links + 33120, null).statusCode());
+        assertEquals(204, panel(STRANGER, "PUT", otherLinks + 33120, null).statusCode());
+        jdbc.update("UPDATE bstats_links SET requested_at = '2026-03-02 08:00:00'");
+        jdbc.update("UPDATE bstats_links SET requested_at = '2026-03-01 08:00:00' WHERE bstats_id = 33453");
+        assertEquals(204, panel(OWNER, "PUT", links + 33453, null).statusCode());
+        assertEquals(JSON.readTree("[{\"id\":33120,\"approved\":false},{\"id\":33453,\"approved\":false}]"),
+                json(panel(OWNER, "GET", "/services", null)).get(0).get("bstats"));
+        assertEquals(JSON.readTree("[]"), json(get("/v1/services/" + id)).get("bstats"));
+
+        JsonNode requests = json(panel(ADMIN, "GET", "/admin/bstats-links", null));
+        assertEquals(3, requests.size());
+        assertEquals(id, requests.get(0).get("serviceId").asLong());
+        assertEquals("Alpha", requests.get(0).get("name").asString());
+        assertEquals("octo_cat", requests.get(0).get("owner").asString());
+        assertEquals(33453, requests.get(0).get("bstatsId").asInt());
+        assertEquals("2026-03-01T08:00:00Z", requests.get(0).get("requestedAt").asString());
+
+        String[][] adminOnly = {{"GET", "/admin/bstats-links"}, {"POST", pending + "33120/approve"},
+                {"DELETE", pending + 33120}};
+        for (String[] call : adminOnly) {
+            assertEquals(403, panel(OWNER, call[0], call[1], null).statusCode(), call[0] + call[1]);
+            assertEquals(401, send(request("/v1/panel" + call[1]).method(call[0], HttpRequest.BodyPublishers.noBody()))
+                    .statusCode(), call[0] + call[1]);
+        }
+
+        assertEquals(404, panel(ADMIN, "POST", pending + "5/approve", null).statusCode());
+        assertEquals(404, panel(ADMIN, "DELETE", pending + 5, null).statusCode());
+        assertEquals(204, panel(ADMIN, "POST", pending + "33120/approve", null).statusCode());
+        assertEquals(404, panel(ADMIN, "POST", pending + "33120/approve", null).statusCode());
+        assertEquals(404, panel(ADMIN, "DELETE", pending + 33120, null).statusCode());
+        assertEquals(409, panel(ADMIN, "POST", otherPending + "33120/approve", null).statusCode());
+        assertEquals(1, count("bstats_links WHERE approved_at IS NULL AND service_id = " + other));
+        assertEquals(204, panel(STRANGER, "DELETE", otherLinks + 33120, null).statusCode());
+        assertEquals(409, panel(STRANGER, "PUT", otherLinks + 33120, null).statusCode());
+        assertEquals(204, panel(STRANGER, "PUT", otherLinks + 5, null).statusCode());
+        assertEquals(204, panel(ADMIN, "DELETE", otherPending + 5, null).statusCode());
+        assertEquals(0, count("bstats_links WHERE service_id = " + other));
+
+        assertEquals(204, panel(ADMIN, "POST", pending + "33453/approve", null).statusCode());
+        assertEquals(JSON.readTree("[33120,33453]"), json(get("/v1/services/" + id)).get("bstats"));
+        assertEquals(JSON.readTree("[{\"id\":33120,\"approved\":true},{\"id\":33453,\"approved\":true}]"),
+                json(panel(OWNER, "GET", "/services", null)).get(0).get("bstats"));
+
+        for (int bstatsId = 1; bstatsId <= 6; bstatsId++)
+            assertEquals(204, panel(OWNER, "PUT", links + bstatsId, null).statusCode());
+        assertEquals(409, panel(OWNER, "PUT", links + 7, null).statusCode());
+        assertEquals(204, panel(OWNER, "PUT", links + 1, null).statusCode());
+        assertEquals(204, panel(OWNER, "DELETE", links + 33453, null).statusCode());
+        assertEquals(204, panel(OWNER, "DELETE", links + 33453, null).statusCode());
+        assertEquals(JSON.readTree("[33120]"), json(get("/v1/services/" + id)).get("bstats"));
+
+        assertEquals(204, panel(STRANGER, "PUT", otherLinks + 5, null).statusCode());
+        assertEquals(204, panel(OWNER, "POST", "/services/" + id + "/deletion-request", null).statusCode());
+        assertEquals(204, panel(ADMIN, "POST", "/admin/deletion-requests/" + id + "/approve", null).statusCode());
+        assertEquals(0, count("bstats_links WHERE service_id = " + id));
+        assertEquals(1, count("bstats_links WHERE service_id = " + other));
+        assertEquals(204, panel(STRANGER, "PUT", otherLinks + 33120, null).statusCode());
     }
 
     @Test

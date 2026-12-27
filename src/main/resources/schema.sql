@@ -27,6 +27,16 @@ CREATE TABLE IF NOT EXISTS service_charts (
     PRIMARY KEY (service_id, chart_id)
 );
 
+-- bStats plugin ids linked to a service, pending until approved_at is set. No bStats figures.
+CREATE TABLE IF NOT EXISTS bstats_links (
+    service_id   BIGINT   NOT NULL,
+    bstats_id    INT      NOT NULL,
+    requested_at DATETIME NOT NULL DEFAULT UTC_TIMESTAMP(),
+    approved_at  DATETIME NULL,
+    PRIMARY KEY (service_id, bstats_id),
+    INDEX (bstats_id)
+);
+
 -- Raw submissions. No source address column: the protocol forbids storing it.
 -- One partition per UTC day, split out of pmax by the Partitions job.
 CREATE TABLE IF NOT EXISTS submissions (

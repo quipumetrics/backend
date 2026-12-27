@@ -31,7 +31,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class RollupIntegrationTest {
 
     private static final String[] TABLES = {"users", "services", "service_charts", "submissions", "rollup_platforms",
-            "rollup_charts", "rollup_state"};
+            "rollup_charts", "rollup_state", "bstats_links"};
     private static final LocalDateTime NOW = LocalDateTime.of(2026, 3, 20, 12, 10);
     private static final LocalDate TODAY = NOW.toLocalDate();
     private static final LocalDateTime WINDOW = TODAY.atTime(11, 0);

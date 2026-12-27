@@ -40,6 +40,7 @@ class PanelController {
     private static final int MIN_ID = 10_000_000;
     private static final int MAX_ID = 99_999_999;
     private static final int MAX_CHARTS = 64;
+    private static final int MAX_BSTATS_LINKS = 8;
     private static final Pattern LOGIN = Pattern.compile("[A-Za-z0-9_-]{1,39}");
     private static final Set<String> VISIBILITIES = Set.of("private", "unlisted", "public");
     private static final JsonMapper JSON = JsonMapper.builder().build();
@@ -151,6 +152,7 @@ class PanelController {
             jdbc.update("DELETE FROM service_charts WHERE service_id = ?", id);
             jdbc.update("DELETE FROM rollup_platforms WHERE service_id = ?", id);
             jdbc.update("DELETE FROM rollup_charts WHERE service_id = ?", id);
+            jdbc.update("DELETE FROM bstats_links WHERE service_id = ?", id);
         });
     }
 
@@ -160,6 +162,70 @@ class PanelController {
         auth.requireAdmin(request);
         if (jdbc.update("UPDATE services SET deletion_requested_at = NULL "
                 + "WHERE id = ? AND deletion_requested_at IS NOT NULL", id) == 0) throw missing();
+    }
+
+    @PutMapping("/services/{id}/bstats/{bstatsId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void linkBstats(@PathVariable long id, @PathVariable int bstatsId, HttpServletRequest request) {
+        long user = auth.require(request);
+        own(id, user);
+        if (bstatsId < 1) throw bad("bStats id must be positive");
+        transaction.executeWithoutResult(status -> {
+            // Serializes concurrent requests of one service, so the cap holds.
+            if (jdbc.queryForList("SELECT id FROM services WHERE id = ? FOR UPDATE", Long.class, id).isEmpty())
+                throw missing();
+            List<Integer> links = jdbc.queryForList("SELECT bstats_id FROM bstats_links WHERE service_id = ?",
+                    Integer.class, id);
+            if (links.contains(bstatsId)) return;
+            if (!jdbc.queryForList("SELECT service_id FROM bstats_links WHERE bstats_id = ? "
+                    + "AND approved_at IS NOT NULL", Long.class, bstatsId).isEmpty())
+                throw conflict("this bStats id is linked to another service");
+            if (links.size() >= MAX_BSTATS_LINKS)
+                throw conflict("at most " + MAX_BSTATS_LINKS + " bStats ids per service");
+            jdbc.update("INSERT INTO bstats_links (service_id, bstats_id) VALUES (?, ?)", id, bstatsId);
+        });
+    }
+
+    @DeleteMapping("/services/{id}/bstats/{bstatsId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void unlinkBstats(@PathVariable long id, @PathVariable int bstatsId, HttpServletRequest request) {
+        long user = auth.require(request);
+        own(id, user);
+        jdbc.update("DELETE FROM bstats_links WHERE service_id = ? AND bstats_id = ?", id, bstatsId);
+    }
+
+    @GetMapping("/admin/bstats-links")
+    List<PendingLink> pendingLinks(HttpServletRequest request) {
+        auth.requireAdmin(request);
+        return jdbc.query("SELECT s.id, s.name, u.login, b.bstats_id, b.requested_at FROM bstats_links b "
+                        + "JOIN services s ON s.id = b.service_id LEFT JOIN users u ON u.id = s.owner_id "
+                        + "WHERE b.approved_at IS NULL ORDER BY b.requested_at, s.id, b.bstats_id",
+                (row, i) -> new PendingLink(row.getLong(1), row.getString(2), row.getString(3), row.getInt(4),
+                        ServiceController.iso(row.getObject(5, LocalDateTime.class))));
+    }
+
+    @PostMapping("/admin/bstats-links/{serviceId}/{bstatsId}/approve")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void approveLink(@PathVariable long serviceId, @PathVariable int bstatsId, HttpServletRequest request) {
+        auth.requireAdmin(request);
+        transaction.executeWithoutResult(status -> {
+            // Locks every link to this bStats id, so concurrent approvals of it run one at a time.
+            boolean taken = jdbc.queryForList("SELECT service_id, approved_at FROM bstats_links "
+                            + "WHERE bstats_id = ? FOR UPDATE", bstatsId).stream()
+                    .anyMatch(row -> row.get("approved_at") != null && (Long) row.get("service_id") != serviceId);
+            if (jdbc.update("UPDATE bstats_links SET approved_at = UTC_TIMESTAMP() "
+                    + "WHERE service_id = ? AND bstats_id = ? AND approved_at IS NULL", serviceId, bstatsId) == 0)
+                throw missing();
+            if (taken) throw conflict("this bStats id is linked to another service");
+        });
+    }
+
+    @DeleteMapping("/admin/bstats-links/{serviceId}/{bstatsId}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    void rejectLink(@PathVariable long serviceId, @PathVariable int bstatsId, HttpServletRequest request) {
+        auth.requireAdmin(request);
+        if (jdbc.update("DELETE FROM bstats_links WHERE service_id = ? AND bstats_id = ? AND approved_at IS NULL",
+                serviceId, bstatsId) == 0) throw missing();
     }
 
     @PutMapping("/services/{id}/charts")
@@ -227,8 +293,11 @@ class PanelController {
         }
         LocalDateTime last = jdbc.queryForObject("SELECT MAX(received_at) FROM submissions WHERE service_id = ?",
                 LocalDateTime.class, id);
+        List<Link> bstats = jdbc.query("SELECT bstats_id, approved_at IS NOT NULL FROM bstats_links "
+                        + "WHERE service_id = ? ORDER BY bstats_id",
+                (row, i) -> new Link(row.getInt(1), row.getBoolean(2)), id);
         return new Owned(id, name, visibility, hosts, players, platforms, ServiceController.iso(last),
-                ServiceController.iso(deletionRequestedAt));
+                ServiceController.iso(deletionRequestedAt), bstats);
     }
 
     private void own(long id, long user) {
@@ -285,6 +354,24 @@ class PanelController {
         private final List<String> platforms;
         private final String lastSubmission;
         private final String deletionRequestedAt;
+        private final List<Link> bstats;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class Link {
+        private final int id;
+        private final boolean approved;
+    }
+
+    @Getter
+    @AllArgsConstructor
+    static class PendingLink {
+        private final long serviceId;
+        private final String name;
+        private final String owner;
+        private final int bstatsId;
+        private final String requestedAt;
     }
 
     @Getter

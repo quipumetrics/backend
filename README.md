@@ -76,13 +76,21 @@ with the shared token and the GitHub id of the signed in user in `X-Quipu-User`.
 | `PUT /services/{id}` | Change its name or visibility |
 | `PUT /services/{id}/charts` | Replace its chart definitions |
 | `GET /services/{id}/submissions` | Show its latest submissions |
+| `PUT`, `DELETE /services/{id}/bstats/{bstatsId}` | Ask to link a bStats plugin id, or remove the link |
 | `POST`, `DELETE /services/{id}/deletion-request` | Ask for its deletion, or cancel the request |
 | `GET /admin/deletion-requests` | List the pending requests |
 | `POST /admin/deletion-requests/{id}/approve` | Delete the service |
 | `DELETE /admin/deletion-requests/{id}` | Reject the request |
+| `GET /admin/bstats-links` | List the pending bStats links |
+| `POST /admin/bstats-links/{serviceId}/{bstatsId}/approve` | Approve a link |
+| `DELETE /admin/bstats-links/{serviceId}/{bstatsId}` | Reject a pending link |
 
 Owners cannot delete a service themselves. An administrator has to approve the
 request.
+
+A service can link the bStats plugin ids that hold its older versions, once an
+administrator approves them. The backend stores only those ids and their approval
+state: it never calls bStats, and the browser reads the figures from bStats.
 
 ## Tests
 
